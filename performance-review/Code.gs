@@ -8,12 +8,12 @@ const SHEETS = {
   settings: '設定', roster: '名冊',
   self: '自評', mgr: '主管評', peer: '同儕評', thanks: '感謝卡', voice: '心聲',
   calib: '校準', result: '結果',
-  up: '主管回饋', upDone: '主管回饋已填',
+  up: '主管回饋', upDone: '主管回饋已填', upNamed: '具名回饋',
   pay: '職等薪資', band: '薪資級距',
   mgrNote: '主管評說明'
 };
 
-const ROSTER_HEADERS = ['編號', '姓名', '部門', '職稱', '直屬主管', '到職日', '角色', 'Email', '語言', '參加評等', '同儕評核人'];
+const ROSTER_HEADERS = ['編號', '姓名', '部門', '職稱', '直屬主管', '到職日', '角色', 'Email', '語言', '參加評等', '同儕評核人', '督導', '額外評核人'];
 const KEY_HEADERS = ['年度', '時間', '填寫人編號', '填寫人', '對象編號', '對象'];
 const NA_H = '無法評分';   // 同儕回饋：被指定的人回報「合作不多，無法評分」
 const SCALE = ['待加強', '尚可', '符合期待', '超出期待', '表現卓越'];
@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS = [
   ['來源_主管', 60, '三種評分來源的權重，合計 100'],
   ['來源_同儕', 25, ''],
   ['來源_自評', 15, ''],
+  ['來源_督導', 25, '名冊「督導」欄有填的同仁，主管評的權重中有這麼多改由督導評。督導沒有評分時併回主管'],
   ['主管回饋最少份數', 3, '某位主管收到的匿名回饋少於此份數時，儀表板不顯示內容，避免被認出是誰寫的'],
   ['主管評平均上限', 4.3, '主管給直屬同仁的整體平均達到這個分數，系統會請主管重新檢視或說明原因'],
   ['主管評最小差距', 0.5, '主管評分最高與最低的同仁，平均分數差距小於這個數字，系統會請主管重新檢視或說明原因'],
@@ -202,7 +203,9 @@ FORMS.up = { sheet: SHEETS.up, fields: [
   { k: 'good', label: '做得好的事', desc: '主管做得好、希望繼續保持的事', type: 'text' },
   { k: 'better', label: '希望調整的事', desc: '希望主管調整的一件事', type: 'text' }] };
 const UP_HEADERS = ['年度', '主管編號', '主管'].concat(FORMS.up.fields.map(f => f.label));
-const UP_DONE_HEADERS = ['年度', '填寫人編號', '填寫人', '狀態'];
+// 具名回饋（平行合作的同事給督導）另存一張表，匿名的內容表維持沒有任何填寫人資訊
+const UP_NAMED_HEADERS = KEY_HEADERS.concat(FORMS.up.fields.map(f => f.label));
+const UP_DONE_HEADERS = ['年度', '填寫人編號', '填寫人', '狀態', '對象編號'];
 
 function hdr_(f) { return f.h || f.label; }
 function formHeaders_(form) {
@@ -247,6 +250,7 @@ function setup() {
   ensureSheet_(SHEETS.thanks, THANKS_HEADERS);
   ensureSheet_(SHEETS.up, UP_HEADERS);
   ensureSheet_(SHEETS.upDone, UP_DONE_HEADERS);
+  ensureSheet_(SHEETS.upNamed, UP_NAMED_HEADERS);
   ensureSheet_(SHEETS.pay, PAY_HEADERS);
   ensureSheet_(SHEETS.mgrNote, MGR_NOTE_HEADERS);
   ensureSheet_(SHEETS.band, BAND_HEADERS);
@@ -408,7 +412,7 @@ function ensureSheet_(name, headers) {
 const MEMO_ = {};
 const CACHE_PREFIX = 'T2_';
 const MANUAL_SHEETS = [SHEETS.settings, SHEETS.roster, SHEETS.pay, SHEETS.band];
-const ALL_TABLES = [SHEETS.settings, SHEETS.roster, SHEETS.self, SHEETS.mgr, SHEETS.peer, SHEETS.thanks, SHEETS.voice, SHEETS.calib, SHEETS.up, SHEETS.upDone, SHEETS.mgrNote];
+const ALL_TABLES = [SHEETS.settings, SHEETS.roster, SHEETS.self, SHEETS.mgr, SHEETS.peer, SHEETS.thanks, SHEETS.voice, SHEETS.calib, SHEETS.up, SHEETS.upDone, SHEETS.upNamed, SHEETS.mgrNote];
 
 function clearMemo_() { Object.keys(MEMO_).forEach(k => { delete MEMO_[k]; }); }
 function touch_(name) {
@@ -547,6 +551,7 @@ function ctx_() {
     isCEO: String(r['角色'] || '').trim() === '執行長',
     email: normEmail_(r['Email']), lang: String(r['語言'] || '').trim().toLowerCase() === 'vi' ? 'vi' : 'zh',
     _mgr: String(r['直屬主管'] || '').trim(), _raters: String(r['同儕評核人'] || ''),
+    _sup: String(r['督導'] || '').trim(), _extra: String(r['額外評核人'] || ''),
     _join: toDate_(r['到職日']), _part: String(r['參加評等'] || '').trim()
   }));
   const byId = {}, byName = {};
@@ -558,6 +563,12 @@ function ctx_() {
     p.raterIds = p._raters.split(/[,，、;；\s]+/).map(s => s.trim()).filter(String)
       .map(find).filter(x => x && x.id !== p.id).map(x => x.id)
       .filter((id, i, a) => a.indexOf(id) === i);
+    // 督導：和直屬主管一起評分的人。額外評核人：不佔主管指定名額的同儕評核人（可以是不參加評等的人）
+    const sv = find(p._sup);
+    p.supId = sv && sv.id !== p.id && sv.id !== p.mgrId ? sv.id : '';
+    p.extraIds = p._extra.split(/[,，、;；\s]+/).map(x => x.trim()).filter(String)
+      .map(find).filter(x => x && x.id !== p.id && x.id !== p.mgrId).map(x => x.id)
+      .filter((id, i, a) => a.indexOf(id) === i && p.raterIds.indexOf(id) < 0 && id !== p.supId);
     if (p.isCEO) p.rated = false;
     else if (p._part === '是') p.rated = true;
     else if (p._part === '否') p.rated = false;
@@ -581,9 +592,15 @@ function ctx_() {
     FORMS.up.fields.forEach(f => { a[f.k] = f.type === 'score' ? num_(r[f.label], null) : String(r[f.label] || ''); });
     return { to: String(r['主管編號']).trim(), a: a };
   }).filter(r => byId[r.to]);
-  ctx.upDone = {};
+  ctx.upNamed = readTable_(SHEETS.upNamed).filter(r => String(r['年度']).trim() === year).map(r => {
+    const a = {};
+    FORMS.up.fields.forEach(f => { a[f.k] = f.type === 'score' ? num_(r[f.label], null) : String(r[f.label] || ''); });
+    return { from: String(r['填寫人編號']).trim(), to: String(r['對象編號']).trim(), a: a };
+  }).filter(r => byId[r.to] && byId[r.from]);
+  ctx.upDone = {};   // 鍵：填寫人|對象。舊資料沒有對象欄時視為自己的直屬主管
   readTable_(SHEETS.upDone).filter(r => String(r['年度']).trim() === year).forEach(r => {
-    ctx.upDone[String(r['填寫人編號']).trim()] = String(r['狀態'] || '').trim();
+    const from = String(r['填寫人編號']).trim(), to = String(r['對象編號'] || '').trim() || (byId[from] || {}).mgrId || '';
+    ctx.upDone[from + '|' + to] = String(r['狀態'] || '').trim();
   });
   ctx.mgrNote = {};
   readTable_(SHEETS.mgrNote).filter(r => String(r['年度']).trim() === year).forEach(r => {
@@ -621,10 +638,23 @@ function brief_(p) { return { id: p.id, name: p.name, dept: p.dept, title: p.tit
 /* ───────────── 每個人該做的事 ───────────── */
 
 function reportsOf_(ctx, me) { return ctx.people.filter(p => p.mgrId === me.id && p.rated); }
-function assignedTo_(ctx, me) { return ctx.people.filter(p => p.rated && p.raterIds.indexOf(me.id) >= 0); }
+// 要評分的對象：直屬同仁，加上以督導身分共同評分的同仁
+function supOf_(ctx, me) { return ctx.people.filter(p => p.supId === me.id && p.rated); }
+function ratees_(ctx, me) { return reportsOf_(ctx, me).concat(supOf_(ctx, me)); }
+function assignedTo_(ctx, me) { return ctx.people.filter(p => p.rated && (p.raterIds.indexOf(me.id) >= 0 || p.extraIds.indexOf(me.id) >= 0)); }
 function canPeer_(ctx, me) { return !me.isCEO && (me.rated || assignedTo_(ctx, me).length > 0); }
 function peerPool_(ctx, me) {
-  return ctx.people.filter(x => x.rated && x.id !== me.id && x.id !== me.mgrId && x.mgrId !== me.id);
+  return ctx.people.filter(x => x.rated && x.id !== me.id && x.id !== me.mgrId && x.mgrId !== me.id &&
+    x.id !== me.supId && x.supId !== me.id && me.extraIds.indexOf(x.id) < 0);
+}
+// 要給回饋的對象：直屬主管與督導（匿名）；若有督導是自己的額外評核人（平行合作），給具名回饋
+function upTargets_(ctx, me) {
+  const out = [];
+  const add = (id, named, role) => { const p = ctx.byId[id]; if (p && p.id !== me.id && !out.some(x => x.p.id === p.id)) out.push({ p: p, named: named, role: role }); };
+  add(me.mgrId, false, 'mgr');
+  add(me.supId, false, 'sup');
+  me.extraIds.forEach(id => { if (ctx.people.some(q => q.supId === id)) add(id, true, 'sup'); });
+  return out.map(x => Object.assign(x, { state: ctx.upDone[me.id + '|' + x.p.id] || '' }));
 }
 // 還沒為所有直屬同仁指定完同儕評核人的主管（含執行長）。全部指定完，同儕回饋才開放
 function assignPending_(ctx) {
@@ -633,7 +663,7 @@ function assignPending_(ctx) {
 }
 // 主管給分的分布：用來提醒主管分數要有差異，也讓執行長看得到各主管的鬆緊
 function mgrSpread_(ctx, mgr) {
-  const reps = reportsOf_(ctx, mgr);
+  const reps = ratees_(ctx, mgr);
   const keys = [];
   DIMENSIONS.forEach(d => d.items.forEach(it => keys.push(it.k)));
   const rows = reps.map(p => {
@@ -669,7 +699,8 @@ function minPeerGive_(ctx, me) {
 function tasks_(ctx, me) {
   const st = ok => ok ? 'done' : 'todo';
   const t = { self: 'na', voice: 'na', up: 'na', peer: 'na', thanks: 'na', assign: 'na', mgr: 'na' };
-  if (ctx.byId[me.mgrId]) t.up = st(!!ctx.upDone[me.id]);
+  const ups = upTargets_(ctx, me);
+  if (ups.length) t.up = st(ups.every(u => !!u.state));
   if (me.rated) t.self = st(ctx.self.some(r => r.from === me.id));
   if (!me.isCEO) t.voice = st(ctx.voice.some(r => r.from === me.id));
   if (canPeer_(ctx, me)) {
@@ -682,10 +713,12 @@ function tasks_(ctx, me) {
   const minThanks = num_(ctx.settings['感謝卡最少張數'], 3);
   t.thanks = st(ctx.thanks.filter(r => r.from === me.id).length >= Math.min(minThanks, ctx.people.length - 1));
   const reps = reportsOf_(ctx, me);
-  if (reps.length) {
+  if (ratees_(ctx, me).length) {
     const sp = mgrSpread_(ctx, me);
     // 全部評完，而且分數有拉開差異（或已說明原因）才算完成。執行長自己的評分只提示、不擋
     t.mgr = st(sp.rated === sp.n && (!sp.concentrated || me.isCEO || !!sp.note));
+  }
+  if (reps.length) {
     t.assign = st(reps.every(p => activeRaters_(ctx, p).length >= needActive_(ctx, p)));
   }
   return t;
@@ -707,7 +740,11 @@ function boot_(p) {
   const me = auth_(ctx, p.token);
   const s = ctx.settings;
   const one = (list, to) => { const r = list.filter(x => x.from === me.id && x.to === to)[0]; return r ? ownAnswers_(r.a) : null; };
-  const reps = reportsOf_(ctx, me);
+  const reps = ratees_(ctx, me);
+  const ups = upTargets_(ctx, me);
+  const upNow = ups.filter(u => !u.state)[0] || ups.filter(u => u.state === '略過')[0] || ups[0] || null;
+  const sv = me.rated ? ctx.byId[me.supId] : null;
+  const wSup = sv ? Math.min(num_(s['來源_督導'], 25), num_(s['來源_主管'], 60)) : 0;
 
   const assigned = assignedTo_(ctx, me).map(x => x.id);
   const ratedByMe = ctx.peer.filter(r => r.from === me.id).map(r => r.to);
@@ -719,7 +756,8 @@ function boot_(p) {
       year: ctx.year, open: yes_(s['開放填寫']), deadline: dateText_(s['截止日']),
       minThanks: Math.min(num_(s['感謝卡最少張數'], 3), ctx.people.length - 1), tags: THANKS_TAGS,
       minPeers: minPeerGive_(ctx, me), assignPending: assignPending_(ctx).length,
-      weights: { mgr: num_(s['來源_主管'], 60), peer: num_(s['來源_同儕'], 25), self: num_(s['來源_自評'], 15) }
+      weights: { mgr: num_(s['來源_主管'], 60) - wSup, sup: wSup, peer: num_(s['來源_同儕'], 25), self: num_(s['來源_自評'], 15) },
+      supName: sv ? sv.name : ''
     },
     forms: clientForms_(),
     tasks: tasks_(ctx, me),
@@ -728,18 +766,24 @@ function boot_(p) {
     canPeer: canPeer_(ctx, me),
     peers: peerIds.map(id => Object.assign(brief_(ctx.byId[id]),
       { assigned: assigned.indexOf(id) >= 0, answers: one(ctx.peer, id), na: ctx.peerNA.some(r => r.from === me.id && r.to === id) })),
-    peerCandidates: canPeer_(ctx, me) ? peerPool_(ctx, me).filter(x => peerIds.indexOf(x.id) < 0).map(brief_) : [],
+    peerCandidates: (canPeer_(ctx, me) && me.rated) ? peerPool_(ctx, me).filter(x => peerIds.indexOf(x.id) < 0).map(brief_) : [],
     thanks: ctx.thanks.filter(r => r.from === me.id).map(r => ({ to: r.to, tag: r.tag, text: stripTr_(r.text) })),
     directory: ctx.people.filter(x => x.id !== me.id).map(brief_),
     spread: reps.length ? mgrSpread_(ctx, me) : null,
-    reports: reps.map(r => Object.assign(brief_(r), {
-      self: (ctx.self.filter(x => x.from === r.id)[0] || {}).a || null,
-      answers: one(ctx.mgr, r.id),
-      raters: r.raterIds, declined: declinedOf_(ctx, r), need: needActive_(ctx, r), max: MAX_RATERS, maxPerDept: MAX_PER_DEPT, loadWarn: RATER_LOAD_WARN,
-      pool: peerPool_(ctx, r).map(x => Object.assign(brief_(x), {
-        load: ctx.people.filter(o => o.id !== r.id && o.raterIds.indexOf(x.id) >= 0).length }))
-    })),
-    up: ctx.byId[me.mgrId] ? { target: Object.assign(brief_(ctx.byId[me.mgrId]), { isCEO: ctx.byId[me.mgrId].isCEO }), state: ctx.upDone[me.id] || '' } : null,
+    reports: reps.map(r => {
+      const mine = r.mgrId === me.id;   // 以督導身分評分的對象不由我指定同儕
+      return Object.assign(brief_(r), {
+        self: (ctx.self.filter(x => x.from === r.id)[0] || {}).a || null,
+        answers: one(ctx.mgr, r.id), sup: !mine,
+        raters: mine ? r.raterIds : [], declined: mine ? declinedOf_(ctx, r) : [], need: mine ? needActive_(ctx, r) : 0,
+        extra: mine ? r.extraIds.map(id => ctx.byId[id].name) : [],
+        max: MAX_RATERS, maxPerDept: MAX_PER_DEPT, loadWarn: RATER_LOAD_WARN,
+        pool: mine ? peerPool_(ctx, r).map(x => Object.assign(brief_(x), {
+          load: ctx.people.filter(o => o.id !== r.id && o.raterIds.indexOf(x.id) >= 0).length })) : []
+      });
+    }),
+    up: upNow ? { target: Object.assign(brief_(upNow.p), { isCEO: upNow.p.isCEO }), state: upNow.state, named: upNow.named, role: upNow.role,
+      total: ups.length, left: ups.filter(u => !u.state).length } : null,
     received: yes_(s['公開感謝卡']) ? ctx.thanks.filter(r => r.to === me.id).map(r => ({
       from: ctx.byId[r.from].name, dept: ctx.byId[r.from].dept, tag: r.tag, text: r.text })) : null
   };
@@ -829,7 +873,7 @@ function save_(p) {
     }
 
     if (form !== 'mgrnote' && !FORMS[form]) throw err_('不支援的問卷', 'Biểu mẫu không hợp lệ.');
-    if (form === 'up') return saveUp_(ctx, me, p.answers || {});
+    if (form === 'up') return saveUp_(ctx, me, p.answers || {}, p.target);
     if (form === 'mgrnote') {
       if (!reportsOf_(ctx, me).length) throw err_('只有主管需要填寫', 'Chỉ quản lý mới cần điền.');
       const text = cleanText_(p.answers && p.answers.text, 600);
@@ -847,12 +891,13 @@ function save_(p) {
     } else {
       target = ctx.byId[String(p.target)];
       if (!target || target.id === me.id || !target.rated) throw err_('評核對象不正確', 'Người được đánh giá không hợp lệ.');
-      if (form === 'mgr' && target.mgrId !== me.id) throw err_('只能評核您的直屬同仁', 'Bạn chỉ có thể đánh giá nhân viên trực thuộc.');
+      if (form === 'mgr' && target.mgrId !== me.id && target.supId !== me.id) throw err_('只能評核您的直屬同仁', 'Bạn chỉ có thể đánh giá nhân viên trực thuộc.');
       if (form === 'peer') {
         if (!canPeer_(ctx, me)) throw err_('您本年度不需要填寫同儕回饋', 'Năm nay bạn không cần nhận xét đồng nghiệp.');
         if (assignPending_(ctx).length) throw err_('主管還在指定同儕回饋的對象，全部完成後才會開放', 'Các quản lý đang chỉ định người nhận xét. Mục này sẽ mở khi tất cả hoàn thành.');
-        const assigned = target.raterIds.indexOf(me.id) >= 0;
-        if (!assigned && (target.mgrId === me.id || me.mgrId === target.id)) {
+        const assigned = target.raterIds.indexOf(me.id) >= 0 || target.extraIds.indexOf(me.id) >= 0;
+        if (!assigned && !me.rated) throw err_('您只需要為指定的對象填寫', 'Bạn chỉ cần nhận xét người được chỉ định.');
+        if (!assigned && (target.mgrId === me.id || me.mgrId === target.id || target.supId === me.id || me.supId === target.id)) {
           throw err_('直屬主管與部屬之間不使用同儕回饋', 'Không dùng nhận xét đồng nghiệp giữa quản lý trực tiếp và nhân viên.');
         }
         if (p.answers === null) {
@@ -886,15 +931,18 @@ function trOnly_(text) {
   return i < 0 ? both : both.slice(i + TR_MARK.length);
 }
 
-function saveUp_(ctx, me, answers) {
-  const boss = ctx.byId[me.mgrId];
-  if (!boss) throw err_('您沒有需要回饋的直屬主管', 'Bạn không có quản lý trực tiếp để nhận xét.');
+function saveUp_(ctx, me, answers, targetId) {
+  const targets = upTargets_(ctx, me);
+  const tg = targetId ? targets.filter(x => x.p.id === String(targetId))[0] : targets[0];
+  if (!tg) throw err_('您沒有需要回饋的直屬主管', 'Bạn không có quản lý trực tiếp để nhận xét.');
+  const boss = tg.p;
   ensureSheet_(SHEETS.up, UP_HEADERS);
   ensureSheet_(SHEETS.upDone, UP_DONE_HEADERS);
-  const mine = r => String(r['年度']).trim() === ctx.year && String(r['填寫人編號']).trim() === me.id;
+  const mine = r => String(r['年度']).trim() === ctx.year && String(r['填寫人編號']).trim() === me.id &&
+    (String(r['對象編號'] || '').trim() || me.mgrId) === boss.id;
   const state = (readTable_(SHEETS.upDone, true).filter(mine)[0] || {})['狀態'];
-  if (state === '已填') throw err_('您已經送出過了。這是匿名問卷，送出後無法修改', 'Bạn đã gửi rồi. Đây là khảo sát ẩn danh, không thể chỉnh sửa sau khi gửi.');
-  const mark = st => upsert_(SHEETS.upDone, mine, { '年度': ctx.year, '填寫人編號': me.id, '填寫人': me.name, '狀態': st });
+  if (state === '已填') throw err_('您已經送出過了，送出後無法修改', 'Bạn đã gửi rồi, không thể chỉnh sửa sau khi gửi.');
+  const mark = st => upsert_(SHEETS.upDone, mine, { '年度': ctx.year, '填寫人編號': me.id, '填寫人': me.name, '狀態': st, '對象編號': boss.id });
   if (answers.skip) { mark('略過'); return { saved: true }; }
   const row = { '年度': ctx.year, '主管編號': boss.id, '主管': boss.name };
   FORMS.up.fields.forEach(f => {
@@ -902,8 +950,15 @@ function saveUp_(ctx, me, answers) {
       const n = Number(answers[f.k]);
       if (!(n >= 1 && n <= 5 && Math.floor(n) === n)) throw err_('「' + f.label + '」尚未評分', 'Chưa chấm điểm: ' + label_(f));
       row[f.label] = n;
-    } else row[f.label] = trOnly_(cleanText_(answers[f.k], 1000));   // 只存中文，避免從語言認出是誰
+    } else row[f.label] = tg.named ? withTr_(cleanText_(answers[f.k], 1000)) : trOnly_(cleanText_(answers[f.k], 1000));   // 匿名只存中文，避免從語言認出是誰
   });
+  if (tg.named) {
+    ensureSheet_(SHEETS.upNamed, UP_NAMED_HEADERS);
+    delete row['主管編號']; delete row['主管'];
+    appendObj_(SHEETS.upNamed, Object.assign({ '年度': ctx.year, '時間': new Date(), '填寫人編號': me.id, '填寫人': me.name, '對象編號': boss.id, '對象': boss.name }, row));
+    mark('已填');
+    return { saved: true };
+  }
   // 插在隨機位置，讓列的順序對不上送出的先後
   const sh = ss_().getSheetByName(SHEETS.up);
   const n = Math.max(0, sh.getLastRow() - 1);
@@ -991,6 +1046,8 @@ function computeResults_(ctx) {
   const people = ctx.people.filter(p => !p.isCEO).map(p => {
     const selfRow = ctx.self.filter(r => r.from === p.id)[0];
     const mgrRow = ctx.mgr.filter(r => r.to === p.id && r.from === p.mgrId)[0];
+    const supRow = p.supId ? ctx.mgr.filter(r => r.to === p.id && r.from === p.supId)[0] : null;
+    const supS = dimScores_(ctx, supRow && supRow.a);
     const peerRows = ctx.peer.filter(r => r.to === p.id);
     const voiceRow = ctx.voice.filter(r => r.from === p.id)[0];
     const selfS = dimScores_(ctx, selfRow && selfRow.a);
@@ -1007,20 +1064,27 @@ function computeResults_(ctx) {
         const notes = [];
         if (peerRows.length < minPeers || peerScore === null) { wM += wP; wP = 0; pending = true; notes.push('同儕回饋未滿 ' + minPeers + ' 份，尚未結算等第（總分為暫估，未計入同儕）'); }
         if (!selfS || selfS.total === null) { wM += wS; wS = 0; notes.push('未填自評，未計入'); }
-        total = (wM * mgrS.total + wP * (peerScore || 0) + wS * ((selfS && selfS.total) || 0)) / (wM + wP + wS);
+        // 有督導的人：主管評的權重分一部分給督導。督導沒評就全部留在主管
+        let wV = 0;
+        if (p.supId) {
+          if (supS && supS.total !== null) { wV = Math.min(num_(s['來源_督導'], 25), wM); wM -= wV; }
+          else notes.push('督導尚未評分，暫時全部採主管評');
+        }
+        total = (wM * mgrS.total + wV * ((supS && supS.total) || 0) + wP * (peerScore || 0) + wS * ((selfS && selfS.total) || 0)) / (wM + wV + wP + wS);
         note = notes.join('；');
       }
     } else note = '本年度不參加評等';
 
-    const mgr = ctx.byId[p.mgrId];
+    const mgr = ctx.byId[p.mgrId], sup = ctx.byId[p.supId];
     return {
-      id: p.id, name: p.name, dept: p.dept, title: p.title, rated: p.rated, mgrName: mgr ? mgr.name : '',
+      id: p.id, name: p.name, dept: p.dept, title: p.title, rated: p.rated, mgrName: mgr ? mgr.name : '', supName: sup ? sup.name : '',
+      sup: supRow ? supRow.a : null,
       tasks: tasks_(ctx, p),
       peerGap: p.rated ? { need: minPeers, have: peerRows.length,
-        waiting: activeRaters_(ctx, p).filter(id => !peerRows.some(r => r.from === id)).map(id => ctx.byId[id].name),
+        waiting: activeRaters_(ctx, p).concat(p.extraIds.filter(id => declined.indexOf(id) < 0)).filter(id => !peerRows.some(r => r.from === id)).map(id => ctx.byId[id].name),
         declined: p.raterIds.filter(id => declined.indexOf(id) >= 0).map(id => ctx.byId[id].name) } : null,
       score: {
-        mgr: mgrS ? round1_(mgrS.total) : null, self: selfS ? round1_(selfS.total) : null,
+        mgr: mgrS ? round1_(mgrS.total) : null, sup: supS ? round1_(supS.total) : null, supDims: supS ? supS.dims : null, self: selfS ? round1_(selfS.total) : null,
         peer: round1_(peerScore), peerN: peerRows.length, total: round1_(total), note: note, pending: pending,
         mgrDims: mgrS ? mgrS.dims : null, selfDims: selfS ? selfS.dims : null
       },
@@ -1091,6 +1155,8 @@ function flags_(p, totalThanks, headcount) {
   }
   if (p.mgr && p.mgr.risk === '高') add('red', '主管判斷離職風險高', '先向主管了解觀察到的具體跡象');
   else if (p.mgr && p.mgr.risk === '中') add('yellow', '主管判斷有離職風險', '先向主管了解觀察到的具體跡象');
+  if (p.sup && p.sup.risk === '高' && !(p.mgr && p.mgr.risk === '高')) add('red', '督導判斷離職風險高', '主管與督導的判斷不同，先分別了解兩人觀察到的跡象');
+  else if (p.sup && p.sup.risk === '中' && !(p.mgr && (p.mgr.risk === '高' || p.mgr.risk === '中'))) add('yellow', '督導判斷有離職風險', '先向督導了解觀察到的具體跡象');
   if (p.score.self !== null && p.score.mgr !== null && p.score.self - p.score.mgr >= 15) {
     add('yellow', '自評明顯高於主管評（差 ' + round1_(p.score.self - p.score.mgr) + ' 分）',
       '請主管在回饋面談中用具體事例說明落差，避免同仁覺得不被認同');
@@ -1128,7 +1194,7 @@ function dashboard_(p) {
     cfg: { year: ctx.year, open: yes_(s['開放填寫']), deadline: dateText_(s['截止日']) },
     forms: clientForms_(), dims: DIMENSIONS.map(d => ({ key: d.key, name: d.name })),
     assignPending: assignPending_(ctx).map(m => m.name),
-    mgrSpread: ctx.people.filter(m => reportsOf_(ctx, m).length).map(m => Object.assign({ id: m.id, name: m.name, dept: m.dept }, mgrSpread_(ctx, m))),
+    mgrSpread: ctx.people.filter(m => ratees_(ctx, m).length).map(m => Object.assign({ id: m.id, name: m.name, dept: m.dept }, mgrSpread_(ctx, m))),
     people: res.people, dist: res.dist, caps: res.caps, ratedCount: res.ratedCount, mood: mood, upward: upward_(ctx), paySummary: res.paySummary,
     months: { S: num_(s['月數_S'], null), A: num_(s['月數_A'], null), B: num_(s['月數_B'], null), C: num_(s['月數_C'], null) }
   };
@@ -1187,11 +1253,16 @@ function applyPay_(ctx, res) {
 
 function upward_(ctx) {
   const min = num_(ctx.settings['主管回饋最少份數'], 3);
-  return ctx.people.filter(m => ctx.people.some(x => x.mgrId === m.id)).map(m => {
-    const team = ctx.people.filter(x => x.mgrId === m.id);
+  const givers = {};   // 對象編號 → 要給回饋的人
+  ctx.people.forEach(x => upTargets_(ctx, x).forEach(u => { (givers[u.p.id] = givers[u.p.id] || []).push({ x: x, named: u.named, state: u.state }); }));
+  return ctx.people.filter(m => givers[m.id]).map(m => {
+    const team = givers[m.id].filter(g => !g.named);
     const rows = ctx.up.filter(r => r.to === m.id);
     const out = { id: m.id, name: m.name, dept: m.dept, team: team.length, n: rows.length, min: min,
-      skipped: team.filter(x => ctx.upDone[x.id] === '略過').length, pending: team.filter(x => !ctx.upDone[x.id]).length, shown: rows.length >= min };
+      skipped: team.filter(g => g.state === '略過').length, pending: team.filter(g => !g.state).length, shown: rows.length >= min,
+      // 具名回饋（平行合作的同事）不受份數門檻限制，另外列出
+      named: ctx.upNamed.filter(r => r.to === m.id).map(r => ({ from: ctx.byId[r.from].name, a: r.a })),
+      namedPending: givers[m.id].filter(g => g.named && !g.state).map(g => g.x.name) };
     if (out.shown) {
       out.avg = {};
       FORMS.up.fields.filter(f => f.type === 'score').forEach(f => { out.avg[f.k] = round1_(avg_(rows.map(r => r.a[f.k]))); });
