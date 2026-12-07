@@ -17,7 +17,11 @@ assert(!call('assign', { token: tokens.E001, target: rep.id, raters: rep.raters.
 const x = rep.raters[rep.raters.length - 1];
 const outsider = rep.pool.filter(p => rep.raters.indexOf(p.id) < 0)[0];
 assert(!call('save', { token: tokens[outsider.id], form: 'peer', target: rep.id, answers: { na: true } }).ok, '沒被指定的人不能回報');
+const nMail = be.outbox.length;
 ok(call('save', { token: tokens[x], form: 'peer', target: rep.id, answers: { na: true } }));
+{ const m = be.outbox[be.outbox.length - 1];
+  assert.strictEqual(be.outbox.length, nMail + 1, '回報後通知主管');
+  assert(m.to === 'e001@example.com' && /補指定/.test(m.subject) && m.body.includes(rep.name) && !/年終|薪/.test(m.body)); }
 const mine = boot(x).peers.filter(p => p.id === rep.id)[0];
 assert(mine.na && !mine.answers, '回報後標示合作不多');
 assert.notStrictEqual(boot(x).tasks.peer, 'todo', '回報後這一項算處理完');

@@ -910,6 +910,7 @@ function save_(p) {
           const blank = Object.assign(keyOf(target), {});
           blank[NA_H] = '是';
           upsert_(FORMS.peer.sheet, same(target.id), blank);
+          notifyDeclined_(ctx, me, target);
           return { saved: true };
         }
       }
@@ -1355,6 +1356,24 @@ function sendReminders_(force) {
   });
   if (!force) props_().setProperty(key, String(Date.now()));
   return { sent: sent, failed: failed, left: left };
+}
+// 有人回報「合作不多」而且有效評核人因此不足時，寄信請主管改指定。寄信失敗不影響回報本身
+function notifyDeclined_(ctx, rater, target) {
+  try {
+    const mgr = ctx.byId[target.mgrId];
+    if (!mgr || !mgr.email || target.raterIds.indexOf(rater.id) < 0) return;   // 公司另外指定的評核人不佔名額，不用補
+    if (!ctx.peerNA.some(r => r.from === rater.id && r.to === target.id)) ctx.peerNA.push({ from: rater.id, to: target.id, na: true });
+    if (activeRaters_(ctx, target).length >= needActive_(ctx, target)) return;
+    let url = String(ctx.settings['系統連結'] || '').trim();
+    if (!url) { try { url = ScriptApp.getService().getUrl() || ''; } catch (e) { url = ''; } }
+    const vi = mgr.lang === 'vi';
+    sendMail_(ctx, mgr.email,
+      vi ? '[Đánh giá ' + ctx.year + '] Cần chỉ định lại người nhận xét cho ' + target.name
+         : '【績效評核】請為 ' + target.name + ' 補指定一位同儕評核人',
+      vi ? 'Chào ' + mgr.name + ',\n\n' + rater.name + ' báo ít làm việc cùng ' + target.name + ' nên không thể đánh giá.\nVui lòng vào "Chỉ định người nhận xét", bấm ' + target.name + ' và chọn một đồng nghiệp khác.\n' + (url ? url + '\n' : '') + '\nĐây là thư tự động.'
+         : mgr.name + ' 您好：\n\n' + rater.name + ' 回報和 ' + target.name + ' 合作不多，無法評分。\n請到「指定同儕評核人」點 ' + target.name + '，改選另一位同事，讓他有足夠的同儕回饋。\n' +
+           (url ? '系統連結：' + url + '\n' : '') + '\n請不要讓 ' + target.name + ' 知道是誰評他。這是系統自動寄出的通知。');
+  } catch (e) { /* 通知失敗不擋回報 */ }
 }
 function sendReminders() { sendReminders_(false); }   // 由每日排程呼叫
 function clearReminderTriggers_() {
