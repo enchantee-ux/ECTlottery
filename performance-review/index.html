@@ -58,6 +58,10 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-
 .q { display: flex; flex-direction: column; gap: 8px; padding: 14px 0; border-top: 1px solid var(--line); }
 .q:first-of-type { border-top: 0; padding-top: 0; }
 .q.miss .qlabel { color: var(--bad); }
+.opts { display: grid; gap: 6px; margin-top: 8px; }
+.opt { text-align: left; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 8px 12px; font: inherit; color: var(--ink); cursor: pointer; }
+.opt b { display: block; font-weight: 600; } .opt span { display: block; font-size: 13px; color: var(--muted); }
+.opt.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .qlabel { font-weight: 700; }
 .req { color: var(--bad); margin-left: 2px; }
 .scale { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
@@ -271,6 +275,7 @@ var VI = {
   '更新說明': 'Cập nhật giải thích', '送出說明': 'Gửi giải thích', '請至少寫 10 個字': 'Vui lòng viết ít nhất 10 ký tự',
   '已收到你的說明，這一項算完成。之後仍可調整分數或更新說明。': 'Đã nhận giải thích của bạn, mục này được tính là hoàn thành. Sau đó bạn vẫn có thể điều chỉnh điểm hoặc cập nhật giải thích.',
   '是': 'Có', '否': 'Không', '低': 'Thấp', '中': 'Trung bình', '高': 'Cao',
+  "觀察不足": "Chưa đủ quan sát", "看不出跡象": "Không thấy dấu hiệu", "有一些跡象": "Có một số dấu hiệu", "明顯跡象": "Dấu hiệu rõ ràng", "已表達想離開": "Đã bày tỏ muốn nghỉ", "和這位同仁的互動不夠多，無法判斷": "Chưa tương tác đủ với nhân viên này để đánh giá", "工作投入正常，沒有聽到或看到相關的訊號": "Làm việc bình thường, không nghe hay thấy dấu hiệu nào", "有抱怨或態度變化，但沒有提到要離開": "Có phàn nàn hoặc thay đổi thái độ, nhưng chưa nhắc đến việc nghỉ", "投入明顯下降，或提過其他工作機會": "Mức độ gắn kết giảm rõ, hoặc đã nhắc đến cơ hội việc làm khác", "本人直接或間接說過要離職": "Bản thân đã nói trực tiếp hoặc gián tiếp muốn nghỉ việc", "抱怨薪資或福利": "Phàn nàn về lương hoặc phúc lợi", "提到其他工作機會或面試": "Nhắc đến cơ hội việc làm khác hoặc phỏng vấn", "工作投入、主動性下降": "Mức độ gắn kết, chủ động giảm", "請假變多、常遲到": "Nghỉ phép nhiều hơn, hay đi trễ", "和主管或同事關係緊張": "Quan hệ căng thẳng với quản lý hoặc đồng nghiệp", "個人因素（搬家、家庭、進修、健康）": "Lý do cá nhân (chuyển nhà, gia đình, học thêm, sức khỏe)",
   '最佳支援': 'Hỗ trợ tốt nhất', '專業可靠': 'Chuyên nghiệp, đáng tin', '溫暖貼心': 'Ấm áp, chu đáo', '創意點子': 'Ý tưởng sáng tạo', '使命必達': 'Luôn hoàn thành nhiệm vụ'
 };
 function t(s) {
@@ -463,6 +468,7 @@ function openForm(form, target, title, intro, backTo, extra) {
     form === 'peer' ? (byId(D.peers, target) || {}).answers : (byId(D.reports, target) || {}).answers;
   F = { form: form, target: target, title: title, intro: intro, backTo: backTo, extra: extra || '',
     fields: fields, a: Object.assign({}, existing || getDraft(form, target) || {}), submitted: !!existing };
+  fields.forEach(function (f) { if (f.type === 'multi' && !Array.isArray(F.a[f.k])) F.a[f.k] = String(F.a[f.k] || '').split('、').filter(String); });
 }
 function fieldHtml(f) {
   var v = F.a[f.k], desc = L(f, 'desc'), sc = (lang === 'vi' && f.vscale) || f.scale;
@@ -472,9 +478,18 @@ function fieldHtml(f) {
     h += '<div class="scale">' + [1, 2, 3, 4, 5].map(function (n) {
       return '<button type="button" data-k="' + f.k + '" data-v="' + n + '" class="' + (v === n ? 'on' : '') + '" aria-label="' + n + ' ' + esc(sc[n - 1]) + '">' + n + '</button>';
     }).join('') + '</div><div class="scalecap"><span>' + esc(sc[0]) + '</span><b data-cap="' + f.k + '">' + (v ? esc(sc[v - 1]) : '') + '</b><span>' + esc(sc[4]) + '</span></div>';
+  } else if (f.type === 'choice' && f.optdesc) {
+    h += '<div class="opts">' + f.options.map(function (o, i) {
+      return '<button type="button" class="opt ' + (v === o ? 'on' : '') + '" data-k="' + f.k + '" data-c="' + esc(o) + '"><b>' + esc(t(o)) + '</b><span>' + esc(t(f.optdesc[i])) + '</span></button>';
+    }).join('') + '</div>';
   } else if (f.type === 'choice') {
     h += '<div class="wrap">' + f.options.map(function (o) {
       return '<button type="button" class="chip ' + (v === o ? 'on' : '') + '" data-k="' + f.k + '" data-c="' + esc(o) + '">' + esc(t(o)) + '</button>';
+    }).join('') + '</div>';
+  } else if (f.type === 'multi') {
+    var arr = v || [];
+    h += '<div class="wrap">' + f.options.map(function (o) {
+      return '<button type="button" class="chip ' + (arr.indexOf(o) >= 0 ? 'on' : '') + '" data-k="' + f.k + '" data-m="' + esc(o) + '" aria-pressed="' + (arr.indexOf(o) >= 0) + '">' + esc(t(o)) + '</button>';
     }).join('') + '</div>';
   } else {
     h += '<textarea id="f_' + f.k + '" data-t="' + f.k + '" maxlength="2000">' + esc(v || '') + '</textarea>';
@@ -497,10 +512,11 @@ function viewForm() {
 function submitForm() {
   var miss = null;
   F.fields.forEach(function (f) {
-    var v = F.a[f.k], empty = f.type === 'score' ? !v : !String(v || '').trim();
+    var v = F.a[f.k], empty = f.type === 'score' ? !v : f.type === 'multi' ? !(v || []).length : !String(v || '').trim();
+    var need = f.req || (f.reqIf && f.reqIf.in.indexOf(F.a[f.reqIf.k]) >= 0) || (f.reqIfHas && (F.a[f.reqIfHas.k] || []).indexOf(f.reqIfHas.v) >= 0);
     var el = app.querySelector('[data-q="' + f.k + '"]');
-    el.classList.toggle('miss', !!(f.req && empty));
-    if (f.req && empty && !miss) miss = el;
+    el.classList.toggle('miss', !!(need && empty));
+    if (need && empty && !miss) miss = el;
   });
   if (miss) { miss.scrollIntoView({ behavior: 'smooth', block: 'center' }); toast(t('還有必填題目尚未完成')); return; }
   var form = F.form, target = F.target, backTo = F.backTo;
@@ -936,6 +952,11 @@ app.addEventListener('click', function (e) {
     [].forEach.call(el.parentNode.children, function (b) { b.classList.toggle('on', b === el); });
     var f = F.fields.filter(function (x) { return x.k === k; })[0];
     app.querySelector('[data-cap="' + k + '"]').textContent = ((lang === 'vi' && f.vscale) || f.scale)[n - 1];
+    setDraft(F.form, F.target, F.a);
+  } else if ((el = closest(tg, 'data-m'))) {
+    var mk = el.dataset.k, mv = el.dataset.m, cur = (F.a[mk] || []).slice(), at = cur.indexOf(mv);
+    if (at >= 0) cur.splice(at, 1); else cur.push(mv);
+    F.a[mk] = cur; el.classList.toggle('on', at < 0); el.setAttribute('aria-pressed', at < 0);
     setDraft(F.form, F.target, F.a);
   } else if ((el = closest(tg, 'data-c'))) {
     F.a[el.dataset.k] = el.dataset.c;

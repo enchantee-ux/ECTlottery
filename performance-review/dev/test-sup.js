@@ -21,7 +21,7 @@ tokens.S001 = ok(call('verifyCode', { email: 's001@example.com', code: be.outbox
 const boot = id => ok(call('boot', { token: tokens[id] }));
 const dash = () => ok(call('dashboard', { token: tokens.E000 }));
 const person = id => dash().people.filter(q => q.id === id)[0];
-const mgrAns = v => ({ r1: v, r2: v, r3: v, s1: v, s2: v, t1: v, t2: v, a1: v, a2: v, kpi: '', strength: '主動', summary: '穩定', improve: '', develop: '', risk: '高', keyman: '否' });
+const mgrAns = v => ({ r1: v, r2: v, r3: v, s1: v, s2: v, t1: v, t2: v, a1: v, a2: v, kpi: '', strength: '主動', summary: '穩定', improve: '', develop: '', risk: '已表達想離開', signs: ['提到其他工作機會或面試'], keyman: '否' });
 
 // 督導看到的畫面
 let s = boot('S001');
@@ -45,7 +45,7 @@ assert.strictEqual(sc.sup, 20);
 const expect = Math.round((35 * sc.mgr + 25 * 20 + 25 * sc.peer + 15 * sc.self) / 100 * 10) / 10;
 assert(Math.abs(sc.total - expect) <= 0.15, sc.total + ' vs ' + expect);
 assert(after.score.total < before.score.total);
-assert(after.flags.some(f => /督導判斷離職風險高/.test(f.text)) || after.flags.some(f => /主管判斷離職風險高/.test(f.text)));
+assert(after.flags.some(f => /^(主管|督導)：已表達想離開（提到其他工作機會或面試）$/.test(f.text)), JSON.stringify(after.flags));
 assert.strictEqual(person('E002').supName, '');
 assert.strictEqual(boot('S001').tasks.mgr, 'done');
 assert(dash().mgrSpread.some(m => m.id === 'S001' && m.n === 2));

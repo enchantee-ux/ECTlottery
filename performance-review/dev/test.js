@@ -58,7 +58,7 @@ function logic() {
   const b1 = call('boot', { token: tokens.E001 }).data;
   assert.strictEqual(JSON.stringify(b1).includes('最近在考慮'), false, '主管看不到部屬的心聲');
   assert.strictEqual(b1.reports.length, 3);
-  const scores = { r1: 5, r2: 5, r3: 5, s1: 5, s2: 5, t1: 5, t2: 5, a1: 5, a2: 5, strength: 'x', summary: 'x', risk: '低', keyman: '否' };
+  const scores = { r1: 5, r2: 5, r3: 5, s1: 5, s2: 5, t1: 5, t2: 5, a1: 5, a2: 5, strength: 'x', summary: 'x', risk: '看不出跡象', keyman: '否' };
   assert(!call('save', { token: tokens.E002, form: 'mgr', target: 'E003', answers: scores }).ok, '不能評非直屬同仁');
   assert(!call('save', { token: tokens.E002, form: 'self', target: 'E002', answers: { r1: 9 } }).ok, '分數需在 1–5');
   assert(!call('setFinal', { token: tokens.E001, id: 'E002', grade: 'S' }).ok);
@@ -113,7 +113,7 @@ function logic() {
     assert.strictEqual(s2.call('boot', { token: s2.tokens.E002 }).data.tasks.peer, 'todo'); assert.strictEqual(s2.call('dashboard', { token: s2.tokens.E000 }).data.assignPending.length, 0); }
   // 主管給分太高或太接近時，要調整或說明才算完成
   { const s4 = seed({ fill: false }); s4.assignAll(); const tk = s4.tokens.E001, c4 = s4.call;
-    const flat = v => ({ r1: v, r2: v, r3: v, s1: v, s2: v, t1: v, t2: v, a1: v, a2: v, kpi: '', strength: '穩定', improve: '', develop: '', summary: '穩定可靠', risk: '低', keyman: '否' });
+    const flat = v => ({ r1: v, r2: v, r3: v, s1: v, s2: v, t1: v, t2: v, a1: v, a2: v, kpi: '', strength: '穩定', improve: '', develop: '', summary: '穩定可靠', risk: '看不出跡象', keyman: '否' });
     const reps = c4('boot', { token: tk }).data.reports.map(r => r.id);
     reps.forEach(id => assert(c4('save', { token: tk, form: 'mgr', target: id, answers: flat(5) }).ok));
     let b = c4('boot', { token: tk }).data;
@@ -307,10 +307,14 @@ async function ui(outDir) {
   await page.click('[data-go="home"]'); await page.click('[data-go="mgrList"]');
   await page.locator('[data-report]').first().click(); await fillScores();
   await page.fill('#f_kpi', '營收成長 12%'); await page.fill('#f_strength', '主動補位'); await page.fill('#f_summary', '穩定可靠');
-  await page.locator('[data-k="risk"][data-c="中"]').click(); await page.locator('[data-k="keyman"][data-c="是"]').click();
+  await page.locator('[data-k="risk"][data-c="有一些跡象"]').click();
+  await page.click('[data-submit]'); assert(await page.locator('[data-q="signs"].miss').count(), '選有一些跡象時必須選跡象');
+  await page.locator('[data-k="signs"][data-m="其他"]').click(); await page.click('[data-submit]'); assert(await page.locator('[data-q="signsNote"].miss').count(), '選其他時必須說明');
+  await page.locator('[data-k="signs"][data-m="其他"]').click(); await page.locator('[data-k="signs"][data-m="抱怨薪資或福利"]').click(); await page.locator('[data-k="keyman"][data-c="是"]').click();
   await page.locator('details summary').click(); await shot('06-manager'); await noOverflow();
   await page.click('[data-submit]'); await page.waitForSelector('[data-report]');
   assert.strictEqual(call('boot', { token: tokens.E001 }).data.reports[0].answers.kpi, '營收成長 12%');
+  assert.strictEqual(call('boot', { token: tokens.E001 }).data.reports[0].answers.signs, '抱怨薪資或福利');
 
   await browser.close(); server.close();
 

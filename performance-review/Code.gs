@@ -130,7 +130,9 @@ const FIELD_VI = {
   strength: ['Ưu điểm và đóng góp', 'Ví dụ cụ thể đáng ghi nhận nhất trong năm'],
   improve: ['Cần cải thiện', 'Một hoặc hai điều cần điều chỉnh nhất'],
   develop: ['Đề xuất phát triển năm tới', 'Mục tiêu, đào tạo hoặc điều chỉnh công việc được đề xuất'],
-  risk: ['Nhận định nguy cơ nghỉ việc', 'Dựa trên quan sát hằng ngày của bạn, chỉ Giám đốc điều hành xem được'],
+  risk: ['Nhận định nguy cơ nghỉ việc', 'Chọn theo hành vi bạn quan sát được; nếu không chắc, chọn "Chưa đủ quan sát". Chỉ Giám đốc điều hành xem được'],
+  signs: ['Dấu hiệu quan sát được', 'Có thể chọn nhiều. Bắt buộc khi chọn "Có một số dấu hiệu" trở lên. Chỉ Giám đốc điều hành xem được'],
+  signsNote: ['Giải thích dấu hiệu', 'Điền khi chọn "Khác" hoặc muốn bổ sung. Chỉ Giám đốc điều hành xem được'],
   keyman: ['Nhân sự chủ chốt', 'Nếu nghỉ việc sẽ ảnh hưởng lớn đến bộ phận']
 };
 
@@ -150,6 +152,11 @@ function scoreFields_() {
   return out;
 }
 
+const RISK_LEVELS = ['觀察不足', '看不出跡象', '有一些跡象', '明顯跡象', '已表達想離開'];
+const RISK_DESC = ['和這位同仁的互動不夠多，無法判斷', '工作投入正常，沒有聽到或看到相關的訊號', '有抱怨或態度變化，但沒有提到要離開', '投入明顯下降，或提過其他工作機會', '本人直接或間接說過要離職'];
+const RISK_SIGNS = ['抱怨薪資或福利', '提到其他工作機會或面試', '工作投入、主動性下降', '請假變多、常遲到', '和主管或同事關係緊張', '個人因素（搬家、家庭、進修、健康）', '其他'];
+// 離職風險的嚴重度：2 紅燈、1 黃燈、0 無、-1 觀察不足。舊選項（高／中／低）一併對應
+function riskLevel_(v) { return { '已表達想離開': 2, '明顯跡象': 2, '高': 2, '有一些跡象': 1, '中': 1, '觀察不足': -1 }[String(v || '').trim()] || 0; }
 const FORMS = {
   self: { sheet: SHEETS.self, fields: [
     { k: 'ach', label: '年度三大成果', desc: '今年最有成就感、最想被看見的事，請盡量具體', type: 'text', req: true, group: '我的這一年' }
@@ -164,7 +171,10 @@ const FORMS = {
     { k: 'improve', label: '待改善', desc: '最需要調整的一到兩件事', type: 'text', group: '評語' },
     { k: 'develop', label: '明年發展建議', desc: '建議的目標、訓練或職務調整', type: 'text', group: '評語' },
     { k: 'summary', label: '整體總評', desc: '用一句話總結這位同仁今年的表現', type: 'text', req: true, group: '評語' },
-    { k: 'risk', label: '離職風險觀察', desc: '依你平日的觀察，僅執行長可見', type: 'choice', options: ['低', '中', '高'], req: true, group: '留才判斷' },
+    // 離職風險用觀察到的行為定義，並保留「觀察不足」，避免主管不確定時選中間值。h 沿用舊欄名，舊資料（低／中／高）仍可讀
+    { k: 'risk', label: '離職風險觀察', desc: '依你平日看到的行為選擇，不確定就選「觀察不足」。僅執行長可見', type: 'choice', options: RISK_LEVELS, optdesc: RISK_DESC, req: true, group: '留才判斷' },
+    { k: 'signs', label: '觀察到的跡象', h: '離職跡象', desc: '可複選。選「有一些跡象」以上時必填。僅執行長可見', type: 'multi', options: RISK_SIGNS, reqIf: { k: 'risk', in: RISK_LEVELS.slice(2) }, group: '留才判斷' },
+    { k: 'signsNote', label: '跡象說明', h: '跡象說明', desc: '選了「其他」或想補充時填寫。僅執行長可見', type: 'text', reqIfHas: { k: 'signs', v: '其他' }, group: '留才判斷' },
     { k: 'keyman', label: '關鍵人才', desc: '離開會對部門造成重大影響', type: 'choice', options: ['是', '否'], req: true, group: '留才判斷' }]) },
   peer: { sheet: SHEETS.peer, fields: [
     { k: 'p1', label: '溝通順暢', desc: '和這位同事合作時，溝通清楚、好配合', type: 'score', req: true, scale: AGREE },
@@ -827,6 +837,11 @@ function validate_(form, answers) {
       const n = Number(v);
       if (!(n >= 1 && n <= 5 && Math.floor(n) === n)) throw err_('「' + f.label + '」尚未評分', 'Chưa chấm điểm: ' + label_(f));
       out[hdr_(f)] = n;
+    } else if (f.type === 'multi') {
+      const arr = (Array.isArray(v) ? v : String(v || '').split('、')).map(x => String(x).trim()).filter(x => f.options.indexOf(x) >= 0);
+      const need = f.req || (f.reqIf && f.reqIf.in.indexOf(answers && answers[f.reqIf.k]) >= 0);
+      if (need && !arr.length) throw err_('「' + f.label + '」尚未選擇', 'Chưa chọn: ' + label_(f));
+      out[hdr_(f)] = arr.filter((x, i) => arr.indexOf(x) === i).join('、');
     } else if (f.type === 'choice') {
       if (f.options.indexOf(v) < 0) {
         if (f.req) throw err_('「' + f.label + '」尚未選擇', 'Chưa chọn: ' + label_(f));
@@ -834,7 +849,8 @@ function validate_(form, answers) {
       } else out[hdr_(f)] = v;
     } else {
       const t = cleanText_(stripTr_(v), 2000);
-      if (f.req && !t) throw err_('「' + f.label + '」尚未填寫', 'Chưa điền: ' + label_(f));
+      const has = f.reqIfHas && answers && [].concat(answers[f.reqIfHas.k] || []).join('、').split('、').indexOf(f.reqIfHas.v) >= 0;
+      if ((f.req || has) && !t) throw err_('「' + f.label + '」尚未填寫', 'Chưa điền: ' + label_(f));
       out[hdr_(f)] = withTr_(t);
     }
   });
@@ -1154,10 +1170,15 @@ function flags_(p, totalThanks, headcount) {
       add('red', '高績效但滿意度不高，優先留才', '具體說明公司對他的肯定與未來規劃，詢問他最在意的條件');
     }
   }
-  if (p.mgr && p.mgr.risk === '高') add('red', '主管判斷離職風險高', '先向主管了解觀察到的具體跡象');
-  else if (p.mgr && p.mgr.risk === '中') add('yellow', '主管判斷有離職風險', '先向主管了解觀察到的具體跡象');
-  if (p.sup && p.sup.risk === '高' && !(p.mgr && p.mgr.risk === '高')) add('red', '督導判斷離職風險高', '主管與督導的判斷不同，先分別了解兩人觀察到的跡象');
-  else if (p.sup && p.sup.risk === '中' && !(p.mgr && (p.mgr.risk === '高' || p.mgr.risk === '中'))) add('yellow', '督導判斷有離職風險', '先向督導了解觀察到的具體跡象');
+  const riskText = (who, a) => {
+    const v = String(a.risk || '').trim(), old = { '高': '離職風險高', '中': '有離職風險' }[v];
+    return who + (old ? '判斷' + old : '：' + v) + (a.signs ? '（' + a.signs + '）' : '');
+  };
+  const mr = p.mgr ? riskLevel_(p.mgr.risk) : 0, sr = p.sup ? riskLevel_(p.sup.risk) : 0;
+  if (mr >= 1) add(mr === 2 ? 'red' : 'yellow', riskText('主管', p.mgr), '先向主管了解觀察到的具體跡象' + (p.mgr.signsNote ? '：' + p.mgr.signsNote : ''));
+  if (sr >= 1 && sr > Math.max(mr, 0)) add(sr === 2 ? 'red' : 'yellow', riskText('督導', p.sup), mr >= 1 ? '主管與督導的判斷不同，先分別了解兩人觀察到的跡象' : '先向督導了解觀察到的具體跡象');
+  // 主管觀察不足、同仁自己的留任意願又偏低：提醒執行長主動了解
+  if (mr === -1 && v && v.v9 !== null && v.v9 <= 3) add('yellow', '主管觀察不足，但同仁的留任意願偏低', '主管對這位同仁了解有限，建議由您主動找他談');
   if (p.score.self !== null && p.score.mgr !== null && p.score.self - p.score.mgr >= 15) {
     add('yellow', '自評明顯高於主管評（差 ' + round1_(p.score.self - p.score.mgr) + ' 分）',
       '請主管在回饋面談中用具體事例說明落差，避免同仁覺得不被認同');
